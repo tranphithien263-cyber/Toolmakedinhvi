@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SHADER PATCHER // THIÊN TRẦN</title>
+<style>
+    * { box-sizing: border-box; }
+    body { background: #050505; color: #e0e0e0; font-family: monospace; padding: 20px; margin: 0; display: flex; justify-content: center; }
+    .box { background: #0a0a0d; border: 1px solid #00e5ff; padding: 30px; max-width: 600px; width: 100%; border-radius: 12px; box-shadow: 0 0 30px rgba(0,229,255,.2); }
+    h2 { color: #00e5ff; text-align: center; letter-spacing: 3px; text-transform: uppercase; text-shadow: 0 0 10px #00e5ff; }
+    .dz { border: 2px dashed #333; padding: 40px; text-align: center; color: #888; cursor: pointer; margin-bottom: 20px; border-radius: 8px; transition: 0.3s; }
+    .dz:hover { border-color: #00e5ff; color: #00e5ff; background: rgba(0,229,255,.05); }
+    .dz input { display: none; }
+    .btn-group { display: flex; gap: 10px; flex-direction: column; }
+    button { padding: 15px; background: #00e5ff; color: #000; border: none; font-weight: bold; font-size: 14px; cursor: pointer; border-radius: 6px; letter-spacing: 1px; transition: 0.2s; }
+    button:hover { background: #33ebff; box-shadow: 0 0 15px #00e5ff; }
+    button:disabled { background: #222; color: #555; cursor: not-allowed; box-shadow: none; }
+    button.xray { background: #ff2d55; color: #fff; }
+    button.xray:hover { background: #ff4066; box-shadow: 0 0 15px #ff2d55; }
+    button.rainbow { background: linear-gradient(90deg, red, orange, yellow, green, blue, indigo, violet); color: #000; }
+    button.rainbow:hover { box-shadow: 0 0 15px #fff; }
+    .lg { background: #000; border: 1px solid #222; padding: 15px; height: 200px; overflow: auto; font-size: 12px; margin-top: 20px; border-radius: 6px; color: #aaa; }
+    .lg .ok { color: #0f0; }
+    .lg .er { color: #ff2d55; }
+    .lg .wn { color: #fa3; }
+</style>
+</head>
+<body>
+
+<div class="box">
+    <h2>SHADER PATCHER</h2>
+    
+    <div class="dz" id="dz">
+        <input type="file" id="fileInput" accept=".bin,.bytes,.unity3d,.assetbundle,.dat">
+        <div>Drop file Shader gốc vào đây (từ gamebundles)</div>
+    </div>
+    
+    <div class="btn-group">
+        <button id="btnXray" disabled class="xray">BẬT XUYÊN TƯỜNG (X-RAY)</button>
+        <button id="btnRainbow" disabled class="rainbow">ÉP MÀU 7 SẮC (RAINBOW)</button>
+        <button id="btnDownload" disabled>TẢI FILE ĐÃ PATCH</button>
+    </div>
+    
+    <div class="lg" id="log">// Chưa có file. Hãy upload shader.</div>
+</div>
+
+<script>
+    const dz = document.getElementById('dz');
+    const fileInput = document.getElementById('fileInput');
+    const btnXray = document.getElementById('btnXray');
+    const btnRainbow = document.getElementById('btnRainbow');
+    const btnDownload = document.getElementById('btnDownload');
+    const logEl = document.getElementById('log');
+    
+    let fileData = null;
+    let fileName = '';
+    let patchedData = null;
+
+    function log(msg, type = '') {
+        const d = document.createElement('div');
+        d.className = type;
+        d.textContent = '> ' + msg;
+        logEl.appendChild(d);
+        logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    dz.onclick = () => fileInput.click();
+    dz.ondragover = (e) => { e.preventDefault(); dz.style.borderColor = '#00e5ff'; };
+    dz.ondragleave = () => { dz.style.borderColor = '#333'; };
+    dz.ondrop = (e) => {
+        e.preventDefault();
+        dz.style.borderColor = '#333';
+        if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    };
+    fileInput.onchange = function() { if (this.files.length) handleFile(this.files[0]); };
+
+    function handleFile(file) {
+        fileName = file.name;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            fileData = new Uint8Array(e.target.result);
+            patchedData = new Uint8Array(fileData);
+            log('Đã load: ' + file.name + ' (' + file.size + ' bytes)', 'ok');
+            btnXray.disabled = false;
+            btnRainbow.disabled = false;
+            btnDownload.disabled = true;
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    // Hàm quét mảng byte
+    function fnd(buf, needle) {
+        let o = [], nl = needle.length;
+        if (!nl) return o;
+        outer: for (let i = 0; i <= buf.length - nl; i++) {
+            for (let j = 0; j < nl; j++) if (buf[i+j] !== needle[j]) continue outer;
+            o.push(i);
+        }
+        return o;
+    }
+
+    function tb(str) {
+        let b = new Uint8Array(str.length);
+        for (let i = 0; i < str.length; i++) b[i] = str.charCodeAt(i) & 255;
+        return b;
+    }
+
+    btnXray.onclick = () => {
+        if (!fileData) return;
+        log('Đang quét lệnh Z-Test (Depth)...', 'wn');
+        let count = 0;
+        // Tìm kiếm chữ "ZTest" trong Shader (Unity thường lưu dạng text hoặc hex)
+        let hits = fnd(patchedData, tb("ZTest"));
+        for(let i=0; i<hits.length; i++) {
+            let pos = hits[i] + 5;
+            // Nếu thấy LEqual (LessEqual) hoặc GEqual (GreaterEqual) thì thay bằng Always
+            if (patchedData[pos] === 0x4C && patchedData[pos+1] === 0x45) { // LE
+                patchedData[pos] = 0x41; patchedData[pos+1] = 0x6C; // AL (Always)
+                count++;
+            } else if (patchedData[pos] === 0x47 && patchedData[pos+1] === 0x45) { // GE
+                patchedData[pos] = 0x41; patchedData[pos+1] = 0x6C;
+                count++;
+            }
+        }
+        
+        // Quét dòng "ZWrite"
+        let hitsW = fnd(patchedData, tb("ZWrite On"));
+        for(let i=0; i<hitsW.length; i++) {
+            let pos = hitsW[i] + 7;
+            if (patchedData[pos] === 0x4F && patchedData[pos+1] === 0x6E) { // On
+                patchedData[pos] = 0x4F; patchedData[pos+1] = 0x66; // Off
+                count++;
+            }
+        }
+
+        if(count > 0) {
+            log('✔ Đã bẻ gãy Depth Test (X-Ray)! Sửa ' + count + ' chỗ.', 'ok');
+            btnDownload.disabled = false;
+        } else {
+            log('✘ Không tìm thấy ZTest/ZWrite dạng text. Có thể file đã bị nén.', 'er');
+        }
+    };
+
+    btnRainbow.onclick = () => {
+        if (!fileData) return;
+        log('Đang quét mã màu (Color)...', 'wn');
+        let count = 0;
+        let colors = ["_MainColor", "_Color", "_TintColor"];
+        
+        colors.forEach(c => {
+            let hits = fnd(patchedData, tb(c));
+            for(let i=0; i<hits.length; i++) {
+                // Bỏ qua phần header chữ, tìm đằng sau nó (offset + 8 hoặc 16)
+                let startScan = hits[i] + c.length + 1;
+                // Màu RGBA Unity thường là 4 float 1.0 (00 00 80 3F)
+                // Tìm 4 cụm float 1.0f liên tiếp (16 bytes) và đổi thành (1.0, 0.0, 1.0, 1.0) tím hồng chẳng hạn
+                let f1 = tb("\x00\x00\x80\x3F");
+                for(let p = startScan; p < startScan + 32; p++) {
+                    if(patchedData[p]===0x00 && patchedData[p+1]===0x00 && patchedData[p+2]===0x80 && patchedData[p+3]===0x3F &&
+                       patchedData[p+4]===0x00 && patchedData[p+5]===0x00 && patchedData[p+6]===0x80 && patchedData[p+7]===0x3F) 
+                    {
+                        // Ép thành màu 7 sắc (Đỏ, Xanh, Tím...)
+                        patchedData[p] = 0xFF; patchedData[p+1] = 0x00; patchedData[p+2] = 0xFF; patchedData[p+3] = 0x3F; // Red
+                        patchedData[p+4] = 0xFF; patchedData[p+5] = 0x00; patchedData[p+6] = 0x00; patchedData[p+7] = 0x3F; // Green
+                        patchedData[p+8] = 0xFF; patchedData[p+9] = 0xFF; patchedData[p+10] = 0xFF; patchedData[p+11] = 0x3F; // Blue
+                        count++;
+                        break;
+                    }
+                }
+            }
+        });
+
+        if(count > 0) {
+            log('✔ Đã ép màu RGB 7 sắc! Sửa ' + count + ' chỗ.', 'ok');
+            btnDownload.disabled = false;
+        } else {
+            log('✘ Không tìm thấy cấu trúc màu 1.0f (00 00 80 3F).', 'er');
+        }
+    };
+
+    btnDownload.onclick = () => {
+        if (!patchedData) return;
+        const blob = new Blob([patchedData], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'patched_' + fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        log('Đã xuất file: patched_' + fileName, 'ok');
+    };
+</script>
+</body>
+</html>
